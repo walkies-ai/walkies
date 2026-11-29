@@ -1,6 +1,6 @@
 {
   "name": "walkies",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "Guided Walkthroughs of a Change in VS Code, driven by a coding agent.",
   "license": "Apache-2.0",
   "mcpServers": {
