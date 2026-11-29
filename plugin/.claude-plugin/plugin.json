@@ -1,0 +1,12 @@
+{
+  "name": "walkies",
+  "version": "0.14.0",
+  "description": "Guided Walkthroughs of a Change in VS Code, driven by a coding agent.",
+  "license": "Apache-2.0",
+  "mcpServers": {
+    "walkies": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/bridge.js"]
+    }
+  }
+}

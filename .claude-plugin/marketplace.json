@@ -1,0 +1,13 @@
+{
+  "name": "walkies",
+  "owner": {
+    "name": "Kasper Moskwiak"
+  },
+  "plugins": [
+    {
+      "name": "walkies",
+      "source": "./plugin",
+      "description": "Guided Walkthroughs of a Change in VS Code, driven by a coding agent."
+    }
+  ]
+}
