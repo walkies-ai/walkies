@@ -6,7 +6,7 @@ var import_node_readline2 = require("node:readline");
 // packages/protocol/src/messages.ts
 var import_node_os = require("node:os");
 var import_node_path = require("node:path");
-var PROTOCOL_VERSION = 5;
+var PROTOCOL_VERSION = 6;
 function summarizeWindow({ windowId: windowId2, workspaceFolders }) {
   return { windowId: windowId2, workspaceFolders };
 }
@@ -70,7 +70,8 @@ var allowed = {
   narrationView: oneOf(narrationViews),
   trackRecord: isBoolean,
   registerMcpServer: isBoolean,
-  articleWheelStops: isBoolean
+  articleWheelStops: isBoolean,
+  showGrillingSessions: isBoolean
 };
 function isBoolean(value) {
   return typeof value === "boolean";
@@ -532,6 +533,117 @@ Actions the Reviewer took while nobody was waiting are returned one per call, ol
     name: "endWalkthrough",
     description: "End the Walkthrough once every Hunk of the Change is visited or skipped. While any Hunk is unaccounted for (including Hunks edited since they were shown or skipped), it fails and lists them: show a Step over them or skip them. Otherwise it clears the Highlights, Narration and Diagrams, and closes the Walkthrough. Returns the final Coverage.",
     inputSchema: { type: "object", properties: { windowId }, additionalProperties: false }
+  },
+  {
+    name: "askRound",
+    description: 'Show the User a Round of Grill questions in a Grill view tab of the IDE Window, and wait for their Answers. Never write a Grill question in the chat: send each Round here, one item per question, and write at most one line in the chat, such as "Round 2 is open in VS Code". Word questions neutrally, so the wording does not show which Answer you want.\nTo start a Grilling session, pass a name for it with the questions; the result has the session\'s id. To add a Round to a session, pass its sessionId with the questions. To go on waiting for a Round you already sent, pass only its roundId: the Round is not shown twice.\nEach question has an id (unique in the Round), a title and a body in Markdown, and one of three shapes: "options" (give the Options in `options`, each a label with an optional description; the view letters them A, B, C), "open" (a text box) or "confirm" (Confirm, or "No, because ..."). Every question except a confirm question has a `pick`: the Agent\'s pick, an Option\'s letter or free text, with a short reason. The view hides it while the User answers. A confirm question shows no pick. Every fact you state in a question carries Evidence: list it in the question\'s `evidence` and mark the claim with `[^id]`. A fact you did not check is a Guess. Write up to three Explore suggestions in a question\'s `suggestions`, each a short line specific to that question. Skip them when none fits. List the Options in no order of preference, so their order does not steer the User. The User may answer in their own words on every shape, accept the Agent\'s pick, and add a note. It returns one of:\n- {type: "answered", sessionId, roundId, answers, text}: the User sent the Round. `answers` has, for each question, its questionId, the kind of Answer ("pick": the Agent\'s pick accepted, "option", "confirmed" or "words"), the Option\'s letter (`option`) or the User\'s words (`text`), their note if any, and `seenPick`: whether the User saw the Agent\'s pick before answering. `text` is the same as plain text. Treat it as the User\'s reply to the Round. `changedAnswers` lists Answers the User changed since your last reply, each with its old and new text: rethink every decision that hung off a changed Answer, and say what moved.\n- {type: "still-waiting", sessionId, roundId}: the User has not sent the Round yet. Call askRound again with only that roundId.\n- {type: "explored", sessionId, roundId, questionId, exploreId, explores, text}: the User asked about a question while the Round stays open, and `text` has their words. `explores` lists every Explore question asked since your last call, the first also in the top-level fields, each with its `origin`: the User\'s own words, one of your suggestions, or "Ask to check" on an Evidence entry (with its id). A question may be in an earlier, sent Round (see its roundId). The User may keep asking, and may send the Round with Explore questions pending: then `answered` carries them in `explores` too. Answer each Explore question with exactly one update that names it (`exploreId`), then go on waiting: call askRound with the roundId and `updates`. If you find nothing, say so in the added block. An update never states or hints at the Agent\'s pick: if the User asks for it, point to "See what the Agent would pick". An update sends the whole question again, with its `questionId`, the `exploreId`, and `question` (title, body, shape, options, pick). It may add a Markdown block in `added`, such as a Mermaid diagram; a fact in it carries Evidence like any other. You may also update a question on your own, when you learn more: give a short `reason` instead of an `exploreId`, and the card shows it with the added block. An update only grows a question: the shape stays, and the Options stay exactly as they are, in the same order (none added, changed or removed). The call applies the updates and goes on waiting, as a re-attach does. The User\'s Answer is not changed by an update.\n- {type: "replaced", sessionId, roundId}: a newer Round took over, usually because the User answered in the terminal. Treat what they wrote there as the reply to the Round, and go on.\n- {type: "ended", sessionId, by, text}: the session ended while the Round was open ("user": the User ended it in the list, "agent": you did). Stop asking, and sum up what you learned in the terminal.\nAn error says what to do next: for an unknown Round, send the Round again; for an unknown session, start a new session with the same name and send the current Round again.\nIf the call finds no IDE Window, ask in the terminal for the rest of the Grilling session, in the format of the skill that sets the questions, and do not call askRound again. If it lists several IDE Windows, ask the User which one to use, then pass that windowId on every call of the session.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The name of a new Grilling session, shown on its tab. Pass it with questions to start a session." },
+        sessionId: { type: "string", description: "The id askRound returned for a session. Pass it with questions to add a Round to that session." },
+        roundId: { type: "string", description: "The id of a Round already sent. Pass it alone (or with `updates`) to go on waiting for that Round's Answers." },
+        updates: {
+          type: "array",
+          description: "One update for each Explore question you answer, with roundId or with sessionId and questions. It may name a question in any Round of the session. Each is applied, then the call goes on waiting or starts the new Round.",
+          items: {
+            type: "object",
+            properties: {
+              questionId: { type: "string", description: "The question the User asked about." },
+              exploreId: { type: "string", description: "The exploreId from the explored result. Give this or `reason`, not both." },
+              reason: { type: "string", description: "A short line that says why you updated the question on your own, when no Explore question asked for it. Give this or `exploreId`, not both." },
+              question: {
+                type: "object",
+                description: "The whole question again, in the same shape as in a Round, without the id. The Options are exactly the same, in the same order.",
+                properties: {
+                  title: { type: "string" },
+                  body: { type: "string" },
+                  shape: { type: "string", enum: ["options", "open", "confirm"] },
+                  options: { type: "array", items: { type: "object", properties: { label: { type: "string" }, description: { type: "string" } }, required: ["label"], additionalProperties: false } },
+                  pick: { type: "object", properties: { option: { type: "string" }, text: { type: "string" }, reason: { type: "string" } }, required: ["reason"], additionalProperties: false },
+                  suggestions: { type: "array", items: { type: "string" } },
+                  evidence: { type: "array", items: { type: "object", properties: { id: { type: "string" }, level: { type: "string", enum: ["checked", "estimate", "guess"] }, source: { type: "string" }, excerpt: { type: "string" }, link: { type: "string" } }, required: ["id", "level"], additionalProperties: false } }
+                },
+                required: ["title"],
+                additionalProperties: false
+              },
+              added: { type: "string", description: "A Markdown block shown at the end of the body, marked with what the User asked or with your reason. A diagram is a ```mermaid block. A table or diagram too big for the text column goes between `:::wide` and `:::` lines; use it for nothing else. A fact in it may carry Evidence with [^id]. Optional." }
+            },
+            required: ["questionId", "question"],
+            additionalProperties: false
+          }
+        },
+        questions: {
+          type: "array",
+          description: "The Round: at least one question.",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "Unique in the Round." },
+              title: { type: "string", description: "A short title for the question." },
+              body: { type: "string", description: "The question's detail, in Markdown." },
+              shape: { type: "string", enum: ["options", "open", "confirm"], description: 'Default: "options" when `options` is given, else "open".' },
+              options: {
+                type: "array",
+                description: "The Options, for shape options, in no order of preference. The view letters them A, B, C.",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string", description: "The Option's text." },
+                    description: { type: "string", description: "A line that says more about the Option. Optional." }
+                  },
+                  required: ["label"],
+                  additionalProperties: false
+                }
+              },
+              pick: {
+                type: "object",
+                description: "The Agent's pick. Required unless the shape is confirm. Give `option` (a letter) or `text`, and a short `reason`.",
+                properties: { option: { type: "string" }, text: { type: "string" }, reason: { type: "string" } },
+                required: ["reason"],
+                additionalProperties: false
+              },
+              suggestions: {
+                type: "array",
+                description: "Up to 3 short lines the User can send as Explore questions about this question. Optional; none is fine.",
+                maxItems: 3,
+                items: { type: "string" }
+              },
+              evidence: {
+                type: "array",
+                description: "The Evidence for the claims in this question. Mark each claim with `[^id]` in the body, an Option's label or description, or the pick's reason. Every reference needs an entry and every entry a reference. Optional.",
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string", description: "Unique in the question: letters, digits, - or _." },
+                    level: { type: "string", enum: ["checked", "estimate", "guess"], description: "checked: you measured it or read it in code or docs. estimate: a person or a vendor says so. guess: you worked it out, with no source." },
+                    source: { type: "string", description: "Where it came from, or who says so. Required for checked and estimate." },
+                    excerpt: { type: "string", description: "The words or numbers the claim rests on." },
+                    link: { type: "string", description: "A workspace path with an optional line range (src/a.ts#L10-L14), or an https URL. Optional for an estimate; a guess has none." }
+                  },
+                  required: ["id", "level"],
+                  additionalProperties: false
+                }
+              }
+            },
+            required: ["id", "title"],
+            additionalProperties: false
+          }
+        },
+        windowId
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "endGrillingSession",
+    description: 'End a Grilling session when the grilling is done. Its tab stays in the IDE Window, read-only, until the window closes, and a Round still open in it returns {type: "ended"}. Calls on an ended session, such as askRound, return an error. The User can end a session too, from the Grilling sessions list. Call it once the User confirms the shared understanding.',
+    inputSchema: {
+      type: "object",
+      properties: { sessionId: { type: "string", description: "The id askRound returned for the session." }, windowId },
+      required: ["sessionId"],
+      additionalProperties: false
+    }
   }
 ];
 
@@ -618,16 +730,24 @@ function callWindow(entry, tool, args, signal) {
   });
 }
 
-// packages/plugin/src/await-reviewer.ts
+// packages/plugin/src/waiting-tool.ts
 var PROGRESS_INTERVAL_ENV = "WALKIES_PROGRESS_MS";
 var DEFAULT_PROGRESS_INTERVAL_MS = 3e4;
-async function awaitReviewer(entry, args, opts) {
+var waitingTools = {
+  awaitReviewer: { waitingFor: "the Reviewer" },
+  askRound: { waitingFor: "the User" }
+};
+function isWaitingTool(name) {
+  return Object.hasOwn(waitingTools, name);
+}
+async function waitInWindow(entry, tool, args, opts) {
+  const message = `Waiting for ${waitingTools[tool].waitingFor}`;
   const cap = new AbortController();
   const capTimer = setTimeout(() => cap.abort(), opts.capMs);
   let count = 0;
-  const progressTimer = opts.progress && setInterval(() => opts.progress?.(++count), envMs(PROGRESS_INTERVAL_ENV, DEFAULT_PROGRESS_INTERVAL_MS));
+  const progressTimer = opts.progress && setInterval(() => opts.progress?.(++count, message), envMs(PROGRESS_INTERVAL_ENV, DEFAULT_PROGRESS_INTERVAL_MS));
   try {
-    return await callWindow(entry, "awaitReviewer", args, AbortSignal.any([opts.signal, cap.signal]));
+    return await callWindow(entry, tool, args, AbortSignal.any([opts.signal, cap.signal]));
   } finally {
     clearTimeout(capTimer);
     clearInterval(progressTimer);
@@ -763,9 +883,9 @@ async function runTool(name, args, { signal, progressToken }) {
     inWsl: Boolean(process.env[WSL_DISTRO_ENV])
   });
   if (!route.ok) throw new Error(route.message);
-  if (name === "awaitReviewer") {
-    const progress = progressToken === void 0 ? void 0 : (count) => send({ method: "notifications/progress", params: { progressToken, progress: count, message: "Waiting for the Reviewer" } });
-    return awaitReviewer(route.entry, toolArgs, { signal, progress, capMs: awaitCapMs(harnessName, process.env) });
+  if (isWaitingTool(name)) {
+    const progress = progressToken === void 0 ? void 0 : (count, message) => send({ method: "notifications/progress", params: { progressToken, progress: count, message } });
+    return waitInWindow(route.entry, name, toolArgs, { signal, progress, capMs: awaitCapMs(harnessName, process.env) });
   }
   if (name === "showDiagram") {
     const { protocolVersion } = route.entry;
